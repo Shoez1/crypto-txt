@@ -18,6 +18,7 @@ namespace CryptoTxt.Utils
         public byte[]? PasswordSalt { get; init; }
         public byte[]? PasswordHash { get; init; }
         public int HashIterations { get; init; } = DefaultHashIterations;
+        public string Version { get; init; } = string.Empty;
 
         public bool ValidateCredentials(string userName, string password)
         {
@@ -52,6 +53,16 @@ namespace CryptoTxt.Utils
     {
         public static LoginConfiguration LoadFromEmbeddedResource()
         {
+            return Parse(ReadEmbeddedLoginLines());
+        }
+
+        public static string LoadVersionFromEmbeddedResource()
+        {
+            return Parse(ReadEmbeddedLoginLines()).Version;
+        }
+
+        private static List<string> ReadEmbeddedLoginLines()
+        {
             Assembly assembly = Assembly.GetExecutingAssembly();
             string? resourceName = assembly
                 .GetManifestResourceNames()
@@ -75,7 +86,7 @@ namespace CryptoTxt.Utils
                 lines.Add(reader.ReadLine() ?? string.Empty);
             }
 
-            return Parse(lines);
+            return lines;
         }
 
         private static LoginConfiguration Parse(IEnumerable<string> lines)
@@ -84,6 +95,7 @@ namespace CryptoTxt.Utils
             string? userName = null;
             byte[]? passwordSalt = null;
             byte[]? passwordHash = null;
+            string? version = null;
             int hashIterations = LoginConfiguration.DefaultHashIterations;
 
             foreach (string rawLine in lines)
@@ -127,6 +139,16 @@ namespace CryptoTxt.Utils
                         }
                         break;
                     case "version":
+                        string normalizedVersion = value.Trim();
+                        if (normalizedVersion.StartsWith("v", StringComparison.OrdinalIgnoreCase))
+                        {
+                            normalizedVersion = normalizedVersion.Substring(1).Trim();
+                        }
+                        if (string.IsNullOrWhiteSpace(normalizedVersion))
+                        {
+                            throw new InvalidOperationException("O campo version do login.txt está vazio.");
+                        }
+                        version = normalizedVersion;
                         break;
                     case "debug":
                     case "senhapadrao":
@@ -134,6 +156,11 @@ namespace CryptoTxt.Utils
                     default:
                         throw new InvalidOperationException("login.txt contém credencial legada em texto claro ou campo desconhecido.");
                 }
+            }
+
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                throw new InvalidOperationException("O login.txt não contém o campo version.");
             }
 
             bool hasHashedCredential = !string.IsNullOrWhiteSpace(userName) && passwordSalt != null && passwordHash != null;
@@ -158,7 +185,8 @@ namespace CryptoTxt.Utils
                 UserName = userName,
                 PasswordSalt = passwordSalt,
                 PasswordHash = passwordHash,
-                HashIterations = hashIterations
+                HashIterations = hashIterations,
+                Version = version
             };
         }
     }

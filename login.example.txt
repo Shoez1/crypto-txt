@@ -1,6 +1,6 @@
 ﻿# Exemplo gerado por Generate-Login.ps1.
 # Não copie estes placeholders para produção; execute build-exe.bat.
-version:1.4
+version:1.5
 usuario:seu_usuario
 salt:BASE64_DO_SALT
 senhahash:BASE64_DO_HASH_PBKDF2_SHA256

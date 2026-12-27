@@ -123,6 +123,7 @@ namespace CryptoTxt
             // 
             // btnImportKey
             // 
+            this.btnImportKey.AllowDrop = true;
             this.btnImportKey.BackColor = System.Drawing.Color.LightGray;
             this.btnImportKey.Location = new System.Drawing.Point(135, 158);
             this.btnImportKey.Name = "btnImportKey";
@@ -131,6 +132,9 @@ namespace CryptoTxt
             this.btnImportKey.Text = "Importar Chave";
             this.btnImportKey.UseVisualStyleBackColor = true;
             this.btnImportKey.Click += new System.EventHandler(this.btnImportKey_Click);
+            this.btnImportKey.DragDrop += new System.Windows.Forms.DragEventHandler(this.btnImportKey_DragDrop);
+            this.btnImportKey.DragEnter += new System.Windows.Forms.DragEventHandler(this.btnImportKey_DragEnter);
+            this.btnImportKey.DragLeave += new System.EventHandler(this.btnImportKey_DragLeave);
             // 
             // btnGenerateKey
             // 

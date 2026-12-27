@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Project = "CryptoTxt.csproj",
     [string]$Configuration = "Release",
     [string]$RuntimeIdentifier = "win-x64",
@@ -13,6 +13,17 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+try {
+    [Console]::InputEncoding = $utf8NoBom
+    [Console]::OutputEncoding = $utf8NoBom
+}
+catch {
+    # Sem console anexado (ex.: saída redirecionada); o log continua em UTF-8.
+}
+
+$OutputEncoding = $utf8NoBom
 $hintParameterProvided = $PSBoundParameters.ContainsKey("Hint")
 
 $projectRoot = $PSScriptRoot
@@ -21,7 +32,15 @@ $loginPath = Join-Path $projectRoot "login.txt"
 $generateLoginScript = Join-Path $projectRoot "Generate-Login.ps1"
 $logFile = Join-Path $projectRoot "build-exe.log"
 
-[System.IO.File]::WriteAllText($logFile, "")
+[System.IO.File]::WriteAllText($logFile, "", $utf8NoBom)
+
+function Add-LogLine {
+    param(
+        [string]$Text
+    )
+
+    [System.IO.File]::AppendAllText($logFile, $Text + [Environment]::NewLine, $utf8NoBom)
+}
 
 function Write-Log {
     param(
@@ -31,7 +50,7 @@ function Write-Log {
 
     $line = "[{0}] {1}" -f $Level, $Message
     Write-Host $line
-    Add-Content -Path $logFile -Value $line
+    Add-LogLine -Text $line
 }
 
 function Read-RequiredValue {
@@ -76,7 +95,7 @@ function Invoke-And-Log {
     & $Action 2>&1 | ForEach-Object {
         $text = $_.ToString()
         Write-Host $text
-        Add-Content -Path $logFile -Value $text
+        Add-LogLine -Text $text
     }
 }
 
@@ -92,6 +111,7 @@ function Test-LoginFileHasSecureHash {
     $hasSalt = $false
     $hasHash = $false
     $hasIterations = $false
+    $hasVersion = $false
 
     foreach ($line in $lines) {
         if ($line -match '^\s*(debug|senhapadrao)\s*:') {
@@ -109,9 +129,34 @@ function Test-LoginFileHasSecureHash {
         elseif ($line -match '^\s*(iteracoes|iterations)\s*:') {
             $hasIterations = $true
         }
+        elseif ($line -match '^\s*version\s*:\s*\S+') {
+            $hasVersion = $true
+        }
     }
 
-    return $hasUser -and $hasSalt -and $hasHash -and $hasIterations
+    return $hasUser -and $hasSalt -and $hasHash -and $hasIterations -and $hasVersion
+}
+
+function Get-LoginFileVersion {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return $null
+    }
+
+    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+        if ($line -match '^\s*version\s*:\s*(.+?)\s*$' -and -not [string]::IsNullOrWhiteSpace($Matches[1])) {
+            $version = $Matches[1].Trim()
+            if ($version.StartsWith("v", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $version = $version.Substring(1).Trim()
+            }
+            if (-not [string]::IsNullOrWhiteSpace($version)) {
+                return $version
+            }
+        }
+    }
+
+    return $null
 }
 
 function Test-LoginFileHasHint {
@@ -477,16 +522,32 @@ try {
         Write-Log "INFO" "Chave de assinatura gerada; token de integridade escrito antes do publish."
 
         Write-Log "INFO" "Executando dotnet publish..."
-        Invoke-And-Log {
-            & dotnet publish $projectPath `
-                -c $Configuration `
-                -r $RuntimeIdentifier `
-                --self-contained true `
-                /p:PublishSingleFile=true `
-                /p:EnableCompressionInSingleFile=true `
-                /p:DebugType=None `
-                /p:DebugSymbols=false
+        $loginVersion = Get-LoginFileVersion -Path $loginPath
+        $publishArgs = @(
+            "publish",
+            $projectPath,
+            "-c", $Configuration,
+            "-r", $RuntimeIdentifier,
+            "--self-contained", "true",
+            "/p:PublishSingleFile=true",
+            "/p:EnableCompressionInSingleFile=true",
+            "/p:DebugType=None",
+            "/p:DebugSymbols=false"
+        )
+        if (-not [string]::IsNullOrWhiteSpace($loginVersion)) {
+            $publishArgs += ("/p:Version={0}" -f $loginVersion)
+            if ($loginVersion -match '^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?$') {
+                $v1 = if ($Matches[1]) { $Matches[1] } else { "0" }
+                $v2 = if ($Matches[2]) { $Matches[2] } else { "0" }
+                $v3 = if ($Matches[3]) { $Matches[3] } else { "0" }
+                $v4 = if ($Matches[4]) { $Matches[4] } else { "0" }
+                $assemblyVersion = "{0}.{1}.{2}.{3}" -f $v1, $v2, $v3, $v4
+                $publishArgs += ("/p:AssemblyVersion={0}" -f $assemblyVersion)
+                $publishArgs += ("/p:FileVersion={0}" -f $assemblyVersion)
+                $publishArgs += ("/p:InformationalVersion={0}" -f $loginVersion)
+            }
         }
+        Invoke-And-Log { & dotnet @publishArgs }
         if ($LASTEXITCODE -ne 0) {
             throw ("Falha no dotnet publish. Veja o log em '{0}'." -f $logFile)
         }

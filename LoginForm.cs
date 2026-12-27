@@ -15,7 +15,6 @@ namespace CryptoTxt
         public LoginForm()
         {
             InitializeComponent();
-            Text = $"Login - CryptoTxt v{AppInfo.Version}";
 
             try
             {
@@ -27,6 +26,7 @@ namespace CryptoTxt
                 throw;
             }
 
+            Text = $"Login - CryptoTxt v{loginConfiguration.Version}";
             ApplyLoginConfiguration();
             defaultHintText = lblHint.Text;
             defaultHintVisible = lblHint.Visible;

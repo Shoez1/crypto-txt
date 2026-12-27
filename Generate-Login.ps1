@@ -3,11 +3,58 @@
     [string]$UserName,
     [string]$PasswordPlaintext,
     [string]$Hint,
-    [int]$Iterations = 310000
+    [int]$Iterations = 310000,
+    [string]$Version
 )
 
 $ErrorActionPreference = "Stop"
 $hintParameterProvided = $PSBoundParameters.ContainsKey("Hint")
+
+function Resolve-LoginVersion {
+    param(
+        [string]$RequestedVersion,
+        [string]$LoginPath
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($RequestedVersion)) {
+        $normalized = $RequestedVersion.Trim()
+        if ($normalized.StartsWith("v", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $normalized = $normalized.Substring(1).Trim()
+        }
+        return $normalized
+    }
+
+    if (Test-Path -LiteralPath $LoginPath) {
+        foreach ($line in [System.IO.File]::ReadAllLines($LoginPath)) {
+            if ($line -match '^\s*version\s*:\s*(.+?)\s*$' -and -not [string]::IsNullOrWhiteSpace($Matches[1])) {
+                $existing = $Matches[1].Trim()
+                if ($existing.StartsWith("v", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $existing = $existing.Substring(1).Trim()
+                }
+                return $existing
+            }
+        }
+    }
+
+    $projectPath = Join-Path $PSScriptRoot "CryptoTxt.csproj"
+    if (Test-Path -LiteralPath $projectPath) {
+        $projectText = [System.IO.File]::ReadAllText($projectPath)
+        if ($projectText -match '<Version>\s*([^<\s]+)\s*</Version>') {
+            $candidate = $Matches[1]
+            if ($candidate -match '^(\d+\.\d+)\.0(?:\.0)?$') {
+                return $Matches[1]
+            }
+            return $candidate
+        }
+    }
+
+    return "1.5"
+}
+
+$Version = Resolve-LoginVersion -RequestedVersion $Version -LoginPath $OutputPath
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    throw "Versão inválida para o login.txt."
+}
 
 function Read-RequiredValue {
     param(
@@ -130,7 +177,7 @@ $salt = [CryptoTxtLoginCompat]::CreateRandomBytes(16)
 $hash = [CryptoTxtLoginCompat]::DerivePbkdf2Sha256($PasswordPlaintext, $salt, $Iterations, 32)
 
 $lines = @(
-    "version:1.4",
+    "version:$Version",
     "usuario:$UserName",
     "salt:$([Convert]::ToBase64String($salt))",
     "senhahash:$([Convert]::ToBase64String($hash))",

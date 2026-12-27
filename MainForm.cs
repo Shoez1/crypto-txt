@@ -117,6 +117,26 @@ namespace CryptoTxt
             }
         }
 
+        internal static string GetAvailableDirectoryPath(string desiredPath)
+        {
+            if (!Directory.Exists(desiredPath))
+            {
+                return desiredPath;
+            }
+
+            string directory = Path.GetDirectoryName(desiredPath) ?? string.Empty;
+            string folderName = Path.GetFileName(desiredPath);
+
+            for (int index = 1; ; index++)
+            {
+                string candidate = Path.Combine(directory, $"{folderName} ({index})");
+                if (!Directory.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+
         private static string FormatFailureDetails(IReadOnlyList<string> failures)
         {
             if (failures.Count == 0)
@@ -291,25 +311,48 @@ namespace CryptoTxt
         {
             try
             {
-                string[] files = Directory.GetFiles(directoryPath, "*.txt.enc", SearchOption.AllDirectories);
+                string fullDirectory = Path.GetFullPath(directoryPath);
+                string normalizedDirectory = fullDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string[] files = Directory.GetFiles(fullDirectory, "*", SearchOption.AllDirectories);
 
                 if (files.Length == 0)
                 {
-                    MessageBox.Show("Nenhum arquivo .txt.enc encontrado na pasta selecionada.", "CryptoTxt", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("Nenhum arquivo foi encontrado na pasta selecionada.", "CryptoTxt", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
 
-                int success = 0;
+                string? parentDirectory = Path.GetDirectoryName(normalizedDirectory);
+                string folderName = Path.GetFileName(normalizedDirectory);
+                if (string.IsNullOrWhiteSpace(parentDirectory) || string.IsNullOrWhiteSpace(folderName))
+                {
+                    MessageBox.Show("Selecione uma pasta válida que não seja a raiz de uma unidade.", "CryptoTxt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                string restoredFolderName = folderName.Length > 4
+                    && folderName.EndsWith("-cry", StringComparison.OrdinalIgnoreCase)
+                        ? folderName[..^4]
+                        : $"{folderName}_descriptografada";
+                string outputFolder = GetAvailableDirectoryPath(Path.Combine(parentDirectory, restoredFolderName));
+                Directory.CreateDirectory(outputFolder);
+
+                int decryptedCount = 0;
+                int copiedCount = 0;
+                int skippedCount = 0;
                 var failures = new List<string>();
 
-                foreach (string file in files)
+                // Descriptografa primeiro para que os arquivos restaurados tenham prioridade
+                // caso a pasta também contenha os originais não criptografados.
+                foreach (string file in files.Where(IsEncryptedTextFile))
                 {
                     try
                     {
-                        string outputPath = file.Substring(0, file.Length - ".enc".Length);
+                        string relativePath = Path.GetRelativePath(fullDirectory, file);
+                        string outputPath = CombineAndValidateOutputPath(outputFolder, RestoreOriginalRelativePath(relativePath));
                         outputPath = GetAvailablePath(outputPath);
+                        EnsureOutputDirectory(outputPath);
                         Utils.CryptoUtils.DecryptFile(file, outputPath);
-                        success++;
+                        decryptedCount++;
                     }
                     catch (Exception ex)
                     {
@@ -317,8 +360,39 @@ namespace CryptoTxt
                     }
                 }
 
+                foreach (string file in files.Where(f => !IsEncryptedTextFile(f)))
+                {
+                    try
+                    {
+                        string relativePath = Path.GetRelativePath(fullDirectory, file);
+                        string outputPath = CombineAndValidateOutputPath(outputFolder, RestoreUnencryptedRelativePath(relativePath));
+                        EnsureOutputDirectory(outputPath);
+
+                        if (File.Exists(outputPath))
+                        {
+                            if (FilesAreEqual(file, outputPath))
+                            {
+                                skippedCount++;
+                                continue;
+                            }
+
+                            outputPath = GetAvailablePath(outputPath);
+                        }
+
+                        File.Copy(file, outputPath, overwrite: false);
+                        copiedCount++;
+                    }
+                    catch (Exception ex)
+                    {
+                        failures.Add($"{Path.GetFileName(file)}: {ex.Message}");
+                    }
+                }
+
+                string skippedLine = skippedCount > 0
+                    ? $"\nArquivos idênticos já restaurados (ignorados): {skippedCount}"
+                    : string.Empty;
                 MessageBox.Show(
-                    $"Descriptografia em lote concluída!\n\nArquivos descriptografados: {success}\nFalhas: {failures.Count}{FormatFailureDetails(failures)}",
+                    $"Descriptografia em lote concluída!\n\nPasta recriada em:\n{outputFolder}\n\nArquivos descriptografados: {decryptedCount}\nArquivos não criptografados copiados: {copiedCount}{skippedLine}\nFalhas: {failures.Count}{FormatFailureDetails(failures)}",
                     "CryptoTxt",
                     MessageBoxButtons.OK,
                     failures.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
@@ -326,6 +400,115 @@ namespace CryptoTxt
             catch (Exception ex)
             {
                 MessageBox.Show($"Erro ao ler pasta: {ex.Message}", "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private static void EnsureOutputDirectory(string outputPath)
+        {
+            string? outputDirectory = Path.GetDirectoryName(outputPath);
+            if (!string.IsNullOrWhiteSpace(outputDirectory))
+            {
+                Directory.CreateDirectory(outputDirectory);
+            }
+        }
+
+        private static string CombineAndValidateOutputPath(string rootDirectory, string relativePath)
+        {
+            string fullRoot = Path.GetFullPath(rootDirectory);
+            string candidate = Path.GetFullPath(Path.Combine(fullRoot, relativePath));
+            string rootWithSeparator = fullRoot.EndsWith(Path.DirectorySeparatorChar)
+                ? fullRoot
+                : fullRoot + Path.DirectorySeparatorChar;
+
+            if (!candidate.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("O caminho de destino calculado é inválido.");
+            }
+
+            return candidate;
+        }
+
+        private static string RestoreOriginalRelativePath(string relativeEncryptedPath)
+        {
+            string withoutEncryptedExtension = relativeEncryptedPath.EndsWith(".enc", StringComparison.OrdinalIgnoreCase)
+                ? relativeEncryptedPath[..^".enc".Length]
+                : relativeEncryptedPath;
+            return RestoreOriginalRelativePathCore(withoutEncryptedExtension);
+        }
+
+        private static string RestoreUnencryptedRelativePath(string relativeFilePath)
+        {
+            return RestoreOriginalRelativePathCore(relativeFilePath);
+        }
+
+        private static string RestoreOriginalRelativePathCore(string relativePath)
+        {
+            string? directory = Path.GetDirectoryName(relativePath);
+            string fileName = Path.GetFileName(relativePath);
+
+            if (string.IsNullOrEmpty(directory))
+            {
+                return fileName;
+            }
+
+            string[] segments = directory.Split(
+                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                StringSplitOptions.None);
+
+            for (int index = 0; index < segments.Length; index++)
+            {
+                string segment = segments[index];
+                if (segment.Length > 4
+                    && segment.EndsWith("-cry", StringComparison.OrdinalIgnoreCase))
+                {
+                    string stripped = segment[..^4];
+                    if (!string.IsNullOrWhiteSpace(stripped)
+                        && stripped != "."
+                        && stripped != ".."
+                        && stripped.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+                    {
+                        segments[index] = stripped;
+                    }
+                }
+            }
+
+            return Path.Combine(Path.Combine(segments), fileName);
+        }
+
+        private static bool FilesAreEqual(string firstPath, string secondPath)
+        {
+            var firstInfo = new FileInfo(firstPath);
+            var secondInfo = new FileInfo(secondPath);
+
+            if (firstInfo.Length != secondInfo.Length)
+            {
+                return false;
+            }
+
+            using var first = new FileStream(firstPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var second = new FileStream(secondPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            byte[] firstBuffer = new byte[81920];
+            byte[] secondBuffer = new byte[81920];
+
+            while (true)
+            {
+                int firstRead = first.Read(firstBuffer, 0, firstBuffer.Length);
+                int secondRead = second.Read(secondBuffer, 0, secondBuffer.Length);
+
+                if (firstRead != secondRead)
+                {
+                    return false;
+                }
+
+                if (firstRead == 0)
+                {
+                    return true;
+                }
+
+                if (!firstBuffer.AsSpan(0, firstRead).SequenceEqual(secondBuffer.AsSpan(0, secondRead)))
+                {
+                    return false;
+                }
             }
         }
 
@@ -393,21 +576,70 @@ namespace CryptoTxt
 
             if (openFileDialog.ShowDialog() == DialogResult.OK)
             {
-                try
-                {
-                    bool ok = Utils.CryptoUtils.ImportKeyAndIVFromFile(openFileDialog.FileName);
-                    if (!ok)
-                    {
-                        throw new Exception("Arquivo de chave inválido. Use somente o padrão CSK3 exportado por CryptoFotos, CryptoMulti ou CryptoTxt.");
-                    }
+                ImportKeyFromFile(openFileDialog.FileName);
+            }
+        }
 
-                    UpdateKeyStatusUI();
-                    MessageBox.Show("Chave importada com sucesso! Ela será usada para criptografar/descriptografar arquivos até ser desativada.", "Importar Chave", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                catch (Exception ex)
+        private void ImportKeyFromFile(string keyFilePath)
+        {
+            try
+            {
+                bool ok = Utils.CryptoUtils.ImportKeyAndIVFromFile(keyFilePath);
+                if (!ok)
                 {
-                    MessageBox.Show($"Erro ao importar chave: {ex.Message}", "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    throw new Exception("Arquivo de chave inválido. Use somente o padrão CSK3 exportado por CryptoFotos, CryptoMulti ou CryptoTxt.");
                 }
+
+                UpdateKeyStatusUI();
+                MessageBox.Show("Chave importada com sucesso! Ela será usada para criptografar/descriptografar arquivos até ser desativada.", "Importar Chave", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Erro ao importar chave: {ex.Message}", "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private bool CanAcceptKeyDrop(DragEventArgs e)
+        {
+            return !Utils.CryptoUtils.IsCustomKeyActive
+                && e.Data != null
+                && e.Data.GetDataPresent(DataFormats.FileDrop)
+                && e.Data.GetData(DataFormats.FileDrop) is string[] files
+                && files.Length > 0
+                && File.Exists(files[0]);
+        }
+
+        private void btnImportKey_DragEnter(object? sender, DragEventArgs e)
+        {
+            if (CanAcceptKeyDrop(e))
+            {
+                e.Effect = DragDropEffects.Copy;
+                btnImportKey.Text = "Solte a chave";
+                btnImportKey.BackColor = System.Drawing.Color.FromArgb(189, 215, 238);
+                return;
+            }
+
+            e.Effect = DragDropEffects.None;
+            UpdateKeyStatusUI();
+        }
+
+        private void btnImportKey_DragLeave(object? sender, EventArgs e)
+        {
+            UpdateKeyStatusUI();
+        }
+
+        private void btnImportKey_DragDrop(object? sender, DragEventArgs e)
+        {
+            UpdateKeyStatusUI();
+
+            if (!CanAcceptKeyDrop(e))
+            {
+                return;
+            }
+
+            if (e.Data!.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                ImportKeyFromFile(files[0]);
             }
         }
 

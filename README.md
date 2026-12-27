@@ -52,13 +52,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Generate-Login.ps1
 O formato gerado é:
 
 ```txt
-version:1.4
+version:1.5
 usuario:seu_usuario
 salt:...
 senhahash:...
 iteracoes:310000
 dicadesenha:sua dica opcional
 ```
+
+O campo `version:` do `login.txt` é a fonte da versão exibida pelo aplicativo (`CryptoTxt - v...` / `Login - CryptoTxt v...`) e dos metadados do EXE no build.
 
 As opções antigas `debug:` e `senhapadrao:` foram removidas por segurança.
 
@@ -69,12 +71,12 @@ As opções antigas `debug:` e `senhapadrao:` foram removidas por segurança.
 3. Selecione um arquivo `.txt` ou uma pasta com arquivos `.txt`.
 4. Clique em `Criptografar` para gerar `.txt.enc`.
 5. Selecione um `.txt.enc` ou uma pasta com `.txt.enc`.
-6. Clique em `Descriptografar` para restaurar os arquivos.
+6. Clique em `Descriptografar`. Para um arquivo individual, o `.txt` é restaurado ao lado do `.txt.enc`. Para uma pasta, é criada uma pasta irmã `<nome>_descriptografada` contendo os `.txt` restaurados e **todos** os demais arquivos copiados sem alteração, preservando as subpastas. Pastas terminadas em `-cry` geram a pasta irmã sem o sufixo.
 
 ## Chaves
 
 - `Exportar Chave` salva a chave ativa como `CSK3`, sem senha.
-- `Importar Chave` aceita somente chave `CSK3` e ativa essa chave até ser desativada.
+- `Importar Chave` aceita somente chave `CSK3` e ativa essa chave até ser desativada. Também é possível arrastar o arquivo de chave sobre o botão `Importar Chave` (somente quando não há chave personalizada ativa).
 - `Gerar Chave` cria uma chave totalmente nova, carrega essa chave na sessão atual e permite exportá-la em seguida.
 - A mesma chave funciona em CryptoFotos, CryptoMulti e CryptoTxt.
 - Guarde chaves exportadas fora do repositório e não compartilhe junto com arquivos criptografados.

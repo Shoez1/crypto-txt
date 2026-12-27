@@ -106,6 +106,15 @@ public sealed class CryptoTests
     }
 
     [TestMethod]
+    public void AppInfo_Version_MatchesEmbeddedLoginConfiguration()
+    {
+        LoginConfiguration config = LoginConfigurationLoader.LoadFromEmbeddedResource();
+
+        Assert.IsFalse(string.IsNullOrWhiteSpace(config.Version));
+        Assert.AreEqual(config.Version, AppInfo.Version);
+    }
+
+    [TestMethod]
     public void LoginConfiguration_ValidateCredentials_SuccessAndFailure()
     {
         string username = "admin";

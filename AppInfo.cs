@@ -1,7 +1,9 @@
+using CryptoTxt.Utils;
+
 namespace CryptoTxt
 {
     internal static class AppInfo
     {
-        public const string Version = "1.4";
+        public static string Version => LoginConfigurationLoader.LoadVersionFromEmbeddedResource();
     }
 }
